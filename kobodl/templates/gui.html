@@ -1,0 +1,1459 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kobo Book &amp; Audiobook Downloader</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --bg-elev: #1e293b;
+      --bg-card: #162033;
+      --bg-hover: #25334a;
+      --border: #2e3d56;
+      --text: #f1f5f9;
+      --text-muted: #94a3b8;
+      --accent: #3b82f6;
+      --accent-hover: #2563eb;
+      --accent-soft: rgba(59, 130, 246, 0.16);
+      --audio: #a855f7;
+      --audio-soft: rgba(168, 85, 247, 0.16);
+      --success: #22c55e;
+      --success-soft: rgba(34, 197, 94, 0.15);
+      --warn: #f59e0b;
+      --warn-soft: rgba(245, 158, 11, 0.15);
+      --danger: #ef4444;
+      --danger-soft: rgba(239, 68, 68, 0.15);
+      --radius: 10px;
+      --shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+    }
+
+    body.light {
+      --bg: #f8fafc;
+      --bg-elev: #ffffff;
+      --bg-card: #ffffff;
+      --bg-hover: #f1f5f9;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --text-muted: #64748b;
+      --accent: #2563eb;
+      --accent-hover: #1d4ed8;
+      --accent-soft: rgba(37, 99, 235, 0.1);
+      --audio: #9333ea;
+      --audio-soft: rgba(147, 51, 234, 0.1);
+      --success: #16a34a;
+      --success-soft: rgba(22, 163, 74, 0.12);
+      --warn: #d97706;
+      --warn-soft: rgba(217, 119, 6, 0.12);
+      --danger: #dc2626;
+      --danger-soft: rgba(220, 38, 38, 0.12);
+      --shadow: 0 2px 10px rgba(15, 23, 42, 0.06);
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      font-size: 14px;
+      line-height: 1.45;
+      overflow: hidden;
+    }
+
+    .app-shell {
+      display: flex;
+      height: 100vh;
+      width: 100vw;
+    }
+
+    /* Sidebar */
+    .sidebar {
+      width: 224px;
+      background: var(--bg-elev);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      padding: 18px 12px;
+      flex-shrink: 0;
+      user-select: none;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 4px 10px 18px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 14px;
+    }
+
+    .brand-icon {
+      width: 34px;
+      height: 34px;
+      border-radius: 8px;
+      background: linear-gradient(135deg, var(--accent), var(--audio));
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      color: #fff;
+      font-size: 16px;
+      flex-shrink: 0;
+    }
+
+    .brand-title {
+      font-weight: 700;
+      font-size: 15px;
+      letter-spacing: -0.01em;
+    }
+
+    .brand-sub {
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+
+    .nav {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      flex: 1;
+    }
+
+    .nav-btn {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 12px;
+      border-radius: 8px;
+      border: none;
+      background: transparent;
+      color: var(--text-muted);
+      cursor: pointer;
+      font-size: 14px;
+      font-weight: 500;
+      text-align: left;
+      transition: background 0.15s, color 0.15s;
+    }
+
+    .nav-btn:hover {
+      background: var(--bg-hover);
+      color: var(--text);
+    }
+
+    .nav-btn.active {
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-weight: 600;
+    }
+
+    .nav-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .badge {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 1px 7px;
+      border-radius: 999px;
+      background: var(--bg-hover);
+      color: var(--text-muted);
+    }
+
+    .badge.active-jobs {
+      background: var(--accent);
+      color: #fff;
+    }
+
+    .sidebar-footer {
+      border-top: 1px solid var(--border);
+      padding-top: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    /* Main content */
+    .main {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      min-width: 0;
+    }
+
+    .topbar {
+      padding: 16px 24px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: var(--bg-elev);
+      flex-shrink: 0;
+    }
+
+    .topbar h1 {
+      margin: 0;
+      font-size: 19px;
+      font-weight: 700;
+    }
+
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .content {
+      flex: 1;
+      overflow-y: auto;
+      padding: 20px 24px 32px;
+    }
+
+    .view { display: none; }
+    .view.active { display: block; }
+
+    /* Controls & Buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 7px 14px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg-elev);
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s, opacity 0.15s;
+      white-space: nowrap;
+    }
+
+    .btn:hover:not(:disabled) { background: var(--bg-hover); }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    .btn-primary:hover:not(:disabled) {
+      background: var(--accent-hover);
+      border-color: var(--accent-hover);
+    }
+
+    .btn-audio {
+      background: var(--audio);
+      border-color: var(--audio);
+      color: #fff;
+    }
+    .btn-audio:hover:not(:disabled) { opacity: 0.9; }
+
+    .btn-danger {
+      background: var(--danger-soft);
+      border-color: transparent;
+      color: var(--danger);
+    }
+    .btn-danger:hover:not(:disabled) { background: var(--danger); color: #fff; }
+
+    .btn-success {
+      background: var(--success-soft);
+      border-color: transparent;
+      color: var(--success);
+    }
+    .btn-success:hover:not(:disabled) { background: var(--success); color: #fff; }
+
+    .btn-sm { padding: 5px 10px; font-size: 12px; }
+
+    .input, .select {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 8px;
+      padding: 8px 12px;
+      font-size: 13px;
+      outline: none;
+    }
+    .input:focus, .select:focus { border-color: var(--accent); }
+
+    /* Toolbar */
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+
+    .search-box {
+      flex: 1;
+      min-width: 200px;
+    }
+
+    .pills {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .pill {
+      padding: 6px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+      color: var(--text-muted);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .pill.active {
+      background: var(--accent-soft);
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    .batch-bar {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 14px;
+      border-radius: var(--radius);
+      background: var(--accent-soft);
+      border: 1px solid var(--accent);
+      margin-bottom: 14px;
+    }
+    .batch-bar.visible { display: flex; }
+
+    /* Book list */
+    .book-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .book-row {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 12px 14px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      transition: border-color 0.15s, background 0.15s;
+    }
+
+    .book-row:hover { border-color: var(--accent); }
+
+    .book-check {
+      width: 17px;
+      height: 17px;
+      accent-color: var(--accent);
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .cover-wrap {
+      width: 44px;
+      height: 60px;
+      border-radius: 6px;
+      overflow: hidden;
+      background: var(--bg-hover);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      font-size: 20px;
+    }
+    .cover-wrap.audiobook { height: 48px; width: 48px; }
+    .cover-wrap img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .book-info {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .book-title {
+      font-weight: 600;
+      font-size: 14px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .book-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin-top: 3px;
+      color: var(--text-muted);
+      font-size: 12px;
+    }
+
+    .tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .tag-ebook { background: var(--accent-soft); color: var(--accent); }
+    .tag-audio { background: var(--audio-soft); color: var(--audio); }
+    .tag-archived { background: var(--warn-soft); color: var(--warn); }
+    .tag-done { background: var(--success-soft); color: var(--success); }
+    .tag-failed { background: var(--danger-soft); color: var(--danger); }
+
+    .book-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .inline-progress {
+      margin-top: 6px;
+      max-width: 420px;
+    }
+
+    .progress-track {
+      height: 6px;
+      background: var(--bg-hover);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+
+    .progress-fill {
+      height: 100%;
+      background: var(--accent);
+      border-radius: 999px;
+      transition: width 0.25s ease;
+    }
+    .progress-fill.audio { background: var(--audio); }
+    .progress-fill.done { background: var(--success); }
+    .progress-fill.failed { background: var(--danger); }
+
+    .progress-label {
+      font-size: 11px;
+      color: var(--text-muted);
+      margin-top: 3px;
+    }
+
+    /* Cards & forms */
+    .card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px 20px;
+      margin-bottom: 16px;
+      box-shadow: var(--shadow);
+    }
+
+    .card h2 {
+      margin: 0 0 8px;
+      font-size: 16px;
+      font-weight: 700;
+    }
+
+    .card p.desc {
+      margin: 0 0 14px;
+      color: var(--text-muted);
+      font-size: 13px;
+    }
+
+    .form-grid {
+      display: grid;
+      gap: 14px;
+    }
+
+    .field label {
+      display: block;
+      font-weight: 600;
+      font-size: 13px;
+      margin-bottom: 5px;
+    }
+
+    .field .hint {
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-top: 4px;
+    }
+
+    .input-row {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+    .input-row .input { flex: 1; }
+
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 0;
+      border-bottom: 1px solid var(--border);
+    }
+    .toggle-row:last-child { border-bottom: none; }
+    .toggle-row input[type="checkbox"] {
+      width: 18px;
+      height: 18px;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+
+    .code-box {
+      font-family: Consolas, monospace;
+      font-size: 28px;
+      font-weight: 800;
+      letter-spacing: 0.18em;
+      padding: 14px 20px;
+      border-radius: 10px;
+      background: var(--bg);
+      border: 1px dashed var(--accent);
+      text-align: center;
+      margin: 12px 0;
+      user-select: all;
+    }
+
+    .preview-box {
+      font-family: Consolas, monospace;
+      font-size: 12px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+      word-break: break-all;
+    }
+
+    .empty-state {
+      text-align: center;
+      padding: 48px 24px;
+      color: var(--text-muted);
+      background: var(--bg-card);
+      border: 1px dashed var(--border);
+      border-radius: var(--radius);
+    }
+    .empty-state h3 { color: var(--text); margin: 0 0 6px; }
+
+    /* Toast */
+    .toast-container {
+      position: fixed;
+      right: 20px;
+      bottom: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      z-index: 999;
+    }
+
+    .toast {
+      padding: 10px 16px;
+      border-radius: 8px;
+      background: var(--bg-elev);
+      border: 1px solid var(--border);
+      color: var(--text);
+      box-shadow: var(--shadow);
+      font-size: 13px;
+      font-weight: 500;
+      max-width: 360px;
+    }
+    .toast.success { border-color: var(--success); }
+    .toast.error { border-color: var(--danger); }
+
+    .spinner {
+      display: inline-block;
+      width: 14px;
+      height: 14px;
+      border: 2px solid var(--border);
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: spin 0.7s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-icon">📚</div>
+        <div>
+          <div class="brand-title">Kobo Downloader</div>
+          <div class="brand-sub">Ebooks &amp; Audiobooks</div>
+        </div>
+      </div>
+
+      <nav class="nav">
+        <button class="nav-btn active" data-view="library">
+          <span class="nav-left">📚 Library</span>
+          <span class="badge" id="nav-books-count">0</span>
+        </button>
+        <button class="nav-btn" data-view="downloads">
+          <span class="nav-left">⬇️ Downloads</span>
+          <span class="badge" id="nav-jobs-count">0</span>
+        </button>
+        <button class="nav-btn" data-view="accounts">
+          <span class="nav-left">👤 Accounts</span>
+          <span class="badge" id="nav-users-count">0</span>
+        </button>
+        <button class="nav-btn" data-view="settings">
+          <span class="nav-left">⚙️ Settings</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <button class="btn btn-sm" id="btn-open-output">📂 Open Downloads Folder</button>
+        <button class="btn btn-sm" id="btn-toggle-theme">🌓 Toggle Light / Dark</button>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <h1 id="page-title">Library</h1>
+        <div class="topbar-actions" id="topbar-actions">
+          <button class="btn btn-primary" id="btn-refresh-library">🔄 Refresh Library</button>
+        </div>
+      </header>
+
+      <div class="content">
+        <!-- LIBRARY VIEW -->
+        <section id="view-library" class="view active">
+          <div class="toolbar">
+            <input type="text" class="input search-box" id="search-input" placeholder="Search by title or author..." />
+            <select class="select" id="account-filter" style="display:none;"></select>
+            <select class="select" id="sort-select">
+              <option value="title">Sort: Title (A–Z)</option>
+              <option value="author">Sort: Author (A–Z)</option>
+              <option value="date">Sort: Date Added (Newest)</option>
+            </select>
+          </div>
+
+          <div class="toolbar" style="justify-content: space-between;">
+            <div class="pills" id="type-pills">
+              <button class="pill active" data-filter="all">All</button>
+              <button class="pill" data-filter="ebook">📖 Ebooks</button>
+              <button class="pill" data-filter="audiobook">🎧 Audiobooks</button>
+              <button class="pill" data-filter="downloaded">✅ Downloaded</button>
+              <button class="pill" data-filter="archived">🗃️ Archived</button>
+            </div>
+            <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--text-muted);cursor:pointer;">
+              <input type="checkbox" id="select-all-visible" style="accent-color:var(--accent);" />
+              Select all visible
+            </label>
+          </div>
+
+          <div class="batch-bar" id="batch-bar">
+            <span id="batch-count">0 selected</span>
+            <div style="display:flex;gap:8px;">
+              <button class="btn btn-sm" id="btn-clear-selection">Clear</button>
+              <button class="btn btn-sm btn-primary" id="btn-download-selected">⬇️ Download Selected</button>
+            </div>
+          </div>
+
+          <div id="library-container"></div>
+        </section>
+
+        <!-- DOWNLOADS VIEW -->
+        <section id="view-downloads" class="view">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
+            <div style="color:var(--text-muted);font-size:13px;" id="downloads-summary">No downloads yet.</div>
+            <button class="btn btn-sm" id="btn-clear-finished">🧹 Clear Finished</button>
+          </div>
+          <div id="downloads-container" class="book-list"></div>
+        </section>
+
+        <!-- ACCOUNTS VIEW -->
+        <section id="view-accounts" class="view">
+          <div class="card">
+            <h2>Add a Kobo Account</h2>
+            <p class="desc">
+              Kobo Downloader signs in using Kobo's official device activation flow — your password is never entered or stored in this app.
+            </p>
+            <div id="activation-start">
+              <div class="input-row">
+                <input type="text" class="input" id="new-account-email" placeholder="Optional label or Kobo email (e.g. you@example.com)" />
+                <button class="btn btn-primary" id="btn-start-activation">Start Activation</button>
+              </div>
+            </div>
+
+            <div id="activation-step" style="display:none;">
+              <p class="desc" style="margin-bottom:6px;">
+                1. Click the button below to open <strong>kobo.com/activate</strong> in your browser and sign in.<br />
+                2. Enter this activation code:
+              </p>
+              <div class="code-box" id="activation-code">------</div>
+              <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:12px;">
+                <button class="btn btn-primary" id="btn-open-activate-url">🌐 Open kobo.com/activate</button>
+                <button class="btn" id="btn-copy-code">📋 Copy Code</button>
+                <button class="btn btn-danger" id="btn-cancel-activation">Cancel</button>
+              </div>
+              <div style="text-align:center;margin-top:14px;color:var(--text-muted);font-size:13px;" id="activation-status">
+                <span class="spinner"></span> Waiting for you to complete activation in your browser...
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2>Connected Accounts</h2>
+            <div id="accounts-list" class="book-list"></div>
+          </div>
+        </section>
+
+        <!-- SETTINGS VIEW -->
+        <section id="view-settings" class="view">
+          <div class="card">
+            <h2>Download Preferences</h2>
+            <div class="form-grid">
+              <div class="field">
+                <label for="set-output-dir">Download Folder</label>
+                <div class="input-row">
+                  <input type="text" class="input" id="set-output-dir" />
+                  <button class="btn" id="btn-browse-output">Browse...</button>
+                </div>
+                <div class="hint">Ebooks save as <code>.epub</code> files here; audiobooks save into their own subfolder with tagged MP3 chapters and cover art.</div>
+              </div>
+
+              <div class="field">
+                <label for="set-format-str">Filename / Folder Template</label>
+                <div class="input-row">
+                  <input type="text" class="input" id="set-format-str" />
+                  <button class="btn btn-sm" data-preset="{Author} - {Title} {ShortRevisionId}">Default</button>
+                  <button class="btn btn-sm" data-preset="{Author}/{Title}">Author / Title</button>
+                </div>
+                <div class="hint">Available placeholders: <code>{Author}</code>, <code>{Title}</code>, <code>{ShortRevisionId}</code>. Use <code>/</code> for subfolders.</div>
+                <div class="preview-box" id="format-preview" style="margin-top:8px;"></div>
+              </div>
+
+              <div class="field">
+                <label for="set-concurrency">Simultaneous Downloads</label>
+                <select class="select" id="set-concurrency" style="max-width:220px;">
+                  <option value="1">1 at a time (safest)</option>
+                  <option value="2">2 at a time (recommended)</option>
+                  <option value="3">3 at a time</option>
+                  <option value="4">4 at a time</option>
+                </select>
+                <div class="hint">Audiobooks always download one at a time to stay friendly with Kobo's servers.</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2>Library &amp; Audiobook Options</h2>
+            <div class="toggle-row">
+              <div>
+                <strong>Include finished / read books</strong>
+                <div class="hint" style="color:var(--text-muted);font-size:12px;">Show books you have already marked as finished on Kobo.</div>
+              </div>
+              <input type="checkbox" id="set-include-read" />
+            </div>
+            <div class="toggle-row">
+              <div>
+                <strong>Write ID3 chapter tags for audiobooks</strong>
+                <div class="hint" style="color:var(--text-muted);font-size:12px;">Embeds book title, author, track numbers, chapter titles, and cover art into each MP3.</div>
+              </div>
+              <input type="checkbox" id="set-tag-audiobooks" />
+            </div>
+            <div class="toggle-row">
+              <div>
+                <strong>Download cover art (<code>cover.jpg</code>) for audiobooks</strong>
+                <div class="hint" style="color:var(--text-muted);font-size:12px;">Saves high-resolution cover art inside each audiobook folder.</div>
+              </div>
+              <input type="checkbox" id="set-download-covers" />
+            </div>
+            <div class="toggle-row">
+              <div>
+                <strong>Include sample previews</strong>
+                <div class="hint" style="color:var(--text-muted);font-size:12px;">Allow downloading preview-only items if present.</div>
+              </div>
+              <input type="checkbox" id="set-include-previews" />
+            </div>
+            <div class="toggle-row">
+              <div>
+                <strong>Enable debug logging</strong>
+                <div class="hint" style="color:var(--text-muted);font-size:12px;">Writes diagnostic info to <code>debug.log</code> in your config folder.</div>
+              </div>
+              <input type="checkbox" id="set-debug" />
+            </div>
+
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-top:18px;flex-wrap:wrap;gap:10px;">
+              <div style="display:flex;gap:8px;">
+                <button class="btn btn-sm" id="btn-open-config">📂 Open Config Folder</button>
+              </div>
+              <button class="btn btn-primary" id="btn-save-settings">💾 Save Settings</button>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <div class="toast-container" id="toasts"></div>
+
+  <script>
+    const state = {
+      view: 'library',
+      users: [],
+      books: [],
+      jobs: [],
+      settings: null,
+      configDir: '',
+      filterType: 'all',
+      search: '',
+      accountFilter: '',
+      sortBy: 'title',
+      selected: new Set(),
+      loadingBooks: false,
+      activation: null,
+      activationTimer: null,
+    };
+
+    // Theme persistence
+    if (localStorage.getItem('kobodl-theme') === 'light') {
+      document.body.classList.add('light');
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function toast(msg, type = 'info') {
+      const el = document.createElement('div');
+      el.className = `toast ${type}`;
+      el.textContent = msg;
+      document.getElementById('toasts').appendChild(el);
+      setTimeout(() => el.remove(), 3500);
+    }
+
+    async function api(path, options = {}) {
+      const resp = await fetch(path, {
+        headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+        ...options,
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        throw new Error(data.error || `Request failed (${resp.status})`);
+      }
+      return data;
+    }
+
+    function switchView(viewName) {
+      state.view = viewName;
+      document.querySelectorAll('.nav-btn').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.view === viewName);
+      });
+      document.querySelectorAll('.view').forEach(v => {
+        v.classList.toggle('active', v.id === `view-${viewName}`);
+      });
+      const titles = {
+        library: 'Library',
+        downloads: 'Downloads',
+        accounts: 'Accounts',
+        settings: 'Settings',
+      };
+      document.getElementById('page-title').textContent = titles[viewName] || 'Kobo Downloader';
+      document.getElementById('btn-refresh-library').style.display =
+        viewName === 'library' ? 'inline-flex' : 'none';
+    }
+
+    async function loadSettings() {
+      const data = await api('/api/settings');
+      state.settings = data.preferences;
+      state.configDir = data.config_dir;
+      document.getElementById('set-output-dir').value = data.preferences.output_dir;
+      document.getElementById('set-format-str').value = data.preferences.format_str;
+      document.getElementById('set-concurrency').value = String(data.preferences.concurrency);
+      document.getElementById('set-include-read').checked = !!data.preferences.include_read;
+      document.getElementById('set-tag-audiobooks').checked = !!data.preferences.tag_audiobooks;
+      document.getElementById('set-download-covers').checked = !!data.preferences.download_covers;
+      document.getElementById('set-include-previews').checked = !!data.preferences.include_previews;
+      document.getElementById('set-debug').checked = !!data.preferences.debug;
+      document.getElementById('format-preview').innerHTML =
+        `<div><strong>Ebook:</strong> ${escapeHtml(data.preview_ebook)}</div>` +
+        `<div style="margin-top:4px;"><strong>Audiobook folder:</strong> ${escapeHtml(data.preview_audiobook)}</div>`;
+    }
+
+    async function loadUsers() {
+      const data = await api('/api/users');
+      state.users = data.users || [];
+      document.getElementById('nav-users-count').textContent = String(state.users.length);
+      renderAccounts();
+      renderAccountFilter();
+    }
+
+    function renderAccountFilter() {
+      const sel = document.getElementById('account-filter');
+      if (state.users.length <= 1) {
+        sel.style.display = 'none';
+        state.accountFilter = '';
+        return;
+      }
+      sel.style.display = 'inline-block';
+      sel.innerHTML = `<option value="">All Accounts (${state.users.length})</option>` +
+        state.users.map(u => `<option value="${escapeHtml(u.user_key)}">${escapeHtml(u.display_name)}</option>`).join('');
+      sel.value = state.accountFilter;
+    }
+
+    function renderAccounts() {
+      const container = document.getElementById('accounts-list');
+      if (state.users.length === 0) {
+        container.innerHTML = `<div class="empty-state"><h3>No accounts connected</h3><p>Use the activation panel above to connect your Kobo account.</p></div>`;
+        return;
+      }
+      container.innerHTML = state.users.map(u => `
+        <div class="book-row">
+          <div style="font-size:22px;">👤</div>
+          <div class="book-info">
+            <div class="book-title">${escapeHtml(u.display_name)}</div>
+            <div class="book-meta">
+              <span>Key: ${escapeHtml((u.user_key || '').slice(0, 12))}...</span>
+              <span class="tag tag-done">Connected</span>
+            </div>
+          </div>
+          <div class="book-actions">
+            <button class="btn btn-sm btn-danger" onclick="removeAccount('${escapeHtml(u.user_key)}')">Remove</button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    async function removeAccount(userKey) {
+      try {
+        await api(`/api/users/${encodeURIComponent(userKey)}`, { method: 'DELETE' });
+        toast('Account removed.', 'success');
+        await loadUsers();
+        await loadBooks(false);
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    }
+
+    async function loadBooks(refresh = false) {
+      if (state.users.length === 0) {
+        state.books = [];
+        document.getElementById('nav-books-count').textContent = '0';
+        renderLibrary();
+        return;
+      }
+      state.loadingBooks = true;
+      const btn = document.getElementById('btn-refresh-library');
+      btn.disabled = true;
+      btn.innerHTML = `<span class="spinner"></span> Syncing...`;
+      if (state.books.length === 0) renderLibrary();
+
+      try {
+        const data = await api(`/api/books?refresh=${refresh ? '1' : '0'}`);
+        state.books = data.books || [];
+        document.getElementById('nav-books-count').textContent = String(state.books.length);
+        if (data.errors && data.errors.length > 0) {
+          toast(`Sync warning: ${data.errors.join('; ')}`, 'error');
+        }
+      } catch (err) {
+        toast(`Failed to load library: ${err.message}`, 'error');
+      } finally {
+        state.loadingBooks = false;
+        btn.disabled = false;
+        btn.innerHTML = `🔄 Refresh Library`;
+        renderLibrary();
+      }
+    }
+
+    function getFilteredBooks() {
+      const q = state.search.trim().toLowerCase();
+      let list = state.books.filter(b => {
+        if (state.accountFilter && b.owner_key !== state.accountFilter) return false;
+        if (state.filterType === 'ebook' && b.audiobook) return false;
+        if (state.filterType === 'audiobook' && !b.audiobook) return false;
+        if (state.filterType === 'downloaded' && !b.downloaded) return false;
+        if (state.filterType === 'archived' && !b.archived) return false;
+        if (q && !(b.title.toLowerCase().includes(q) || b.author.toLowerCase().includes(q))) {
+          return false;
+        }
+        return true;
+      });
+
+      list.sort((a, b) => {
+        if (state.sortBy === 'author') {
+          return a.author.localeCompare(b.author) || a.title.localeCompare(b.title);
+        }
+        if (state.sortBy === 'date') {
+          return (b.date_added || '').localeCompare(a.date_added || '');
+        }
+        return a.title.localeCompare(b.title);
+      });
+      return list;
+    }
+
+    function jobForBook(book) {
+      return state.jobs.find(j => j.user_key === book.owner_key && j.product_id === book.revision_id);
+    }
+
+    function bookKey(book) {
+      return `${book.owner_key}:${book.revision_id}`;
+    }
+
+    function updateBatchBar() {
+      const bar = document.getElementById('batch-bar');
+      const count = state.selected.size;
+      bar.classList.toggle('visible', count > 0);
+      document.getElementById('batch-count').textContent = `${count} item${count === 1 ? '' : 's'} selected`;
+    }
+
+    function renderLibrary() {
+      const container = document.getElementById('library-container');
+      if (state.users.length === 0) {
+        container.innerHTML = `
+          <div class="empty-state">
+            <h3>Welcome to Kobo Downloader</h3>
+            <p>Connect your Kobo account to browse and download your ebooks and audiobooks.</p>
+            <button class="btn btn-primary" onclick="switchView('accounts')" style="margin-top:8px;">👤 Add Kobo Account</button>
+          </div>`;
+        return;
+      }
+
+      if (state.loadingBooks && state.books.length === 0) {
+        container.innerHTML = `<div class="empty-state"><span class="spinner"></span><p>Syncing your Kobo library...</p></div>`;
+        return;
+      }
+
+      const filtered = getFilteredBooks();
+      if (filtered.length === 0) {
+        container.innerHTML = `<div class="empty-state"><h3>No matching books</h3><p>Try clearing your search or filter, or click Refresh Library.</p></div>`;
+        return;
+      }
+
+      const multiUser = state.users.length > 1;
+      container.innerHTML = `<div class="book-list">` + filtered.map(book => {
+        const key = bookKey(book);
+        const checked = state.selected.has(key) ? 'checked' : '';
+        const job = jobForBook(book);
+        const isActive = job && ['queued', 'downloading', 'tagging'].includes(job.status);
+        const isDone = book.downloaded || (job && job.status === 'completed');
+        const isFailed = job && job.status === 'failed';
+        const outputPath = (job && job.output_path) || book.output_path || '';
+
+        const coverHtml = book.cover_image_id
+          ? `<img loading="lazy" src="/api/covers/${encodeURIComponent(book.owner_key)}/${encodeURIComponent(book.cover_image_id)}" onerror="this.style.display='none';this.parentElement.textContent='${book.audiobook ? '🎧' : '📖'}'" />`
+          : (book.audiobook ? '🎧' : '📖');
+
+        let progressHtml = '';
+        if (isActive) {
+          progressHtml = `
+            <div class="inline-progress">
+              <div class="progress-track">
+                <div class="progress-fill ${book.audiobook ? 'audio' : ''}" style="width:${Math.max(4, job.percent || 0)}%"></div>
+              </div>
+              <div class="progress-label">${escapeHtml(job.message || 'Downloading...')} (${Math.round(job.percent || 0)}%)</div>
+            </div>`;
+        } else if (isFailed) {
+          progressHtml = `<div class="progress-label" style="color:var(--danger);margin-top:4px;">Failed: ${escapeHtml(job.error || 'Unknown error')}</div>`;
+        }
+
+        let actionHtml = '';
+        if (book.archived) {
+          actionHtml = `<button class="btn btn-sm" disabled title="Unarchive on kobo.com/library first">Archived</button>`;
+        } else if (isActive) {
+          actionHtml = `<button class="btn btn-sm btn-danger" onclick="cancelJob('${escapeHtml(job.id)}')">Cancel</button>`;
+        } else if (isFailed) {
+          actionHtml = `<button class="btn btn-sm btn-primary" onclick="retryJob('${escapeHtml(job.id)}')">Retry</button>`;
+        } else if (isDone) {
+          actionHtml = `
+            <button class="btn btn-sm btn-success" data-path="${escapeHtml(outputPath)}" onclick="openPath(this.dataset.path)">📂 Open</button>
+            <button class="btn btn-sm" onclick="downloadSingle('${escapeHtml(key)}')" title="Re-download">↻</button>`;
+        } else {
+          actionHtml = `<button class="btn btn-sm ${book.audiobook ? 'btn-audio' : 'btn-primary'}" onclick="downloadSingle('${escapeHtml(key)}')">⬇️ Download</button>`;
+        }
+
+        return `
+          <div class="book-row">
+            <input type="checkbox" class="book-check" ${checked} ${book.archived ? 'disabled' : ''} onchange="toggleSelect('${escapeHtml(key)}', this.checked)" />
+            <div class="cover-wrap ${book.audiobook ? 'audiobook' : ''}">${coverHtml}</div>
+            <div class="book-info">
+              <div class="book-title" title="${escapeHtml(book.title)}">${escapeHtml(book.title)}</div>
+              <div class="book-meta">
+                <span>${escapeHtml(book.author || 'Unknown Author')}</span>
+                <span class="tag ${book.audiobook ? 'tag-audio' : 'tag-ebook'}">${book.audiobook ? '🎧 Audiobook' : '📖 EPUB'}</span>
+                ${book.archived ? '<span class="tag tag-archived">🗃️ Archived</span>' : ''}
+                ${isDone ? '<span class="tag tag-done">Downloaded</span>' : ''}
+                ${multiUser ? `<span>• ${escapeHtml(book.owner_display)}</span>` : ''}
+                ${book.date_added ? `<span>• ${escapeHtml(book.date_added.slice(0, 10))}</span>` : ''}
+              </div>
+              ${progressHtml}
+            </div>
+            <div class="book-actions">${actionHtml}</div>
+          </div>`;
+      }).join('') + `</div>`;
+      updateBatchBar();
+    }
+
+    function toggleSelect(key, isChecked) {
+      if (isChecked) state.selected.add(key);
+      else state.selected.delete(key);
+      updateBatchBar();
+    }
+
+    async function enqueueItems(bookObjs) {
+      if (!bookObjs.length) return;
+      try {
+        await api('/api/downloads', {
+          method: 'POST',
+          body: JSON.stringify({
+            items: bookObjs.map(b => ({
+              user_key: b.owner_key,
+              product_id: b.revision_id,
+              title: b.title,
+              author: b.author,
+              audiobook: b.audiobook,
+            })),
+          }),
+        });
+        toast(`Queued ${bookObjs.length} download${bookObjs.length === 1 ? '' : 's'}.`, 'success');
+        await pollDownloads();
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    }
+
+    function downloadSingle(key) {
+      const book = state.books.find(b => bookKey(b) === key);
+      if (book) enqueueItems([book]);
+    }
+
+    async function cancelJob(jobId) {
+      try {
+        await api(`/api/downloads/${encodeURIComponent(jobId)}/cancel`, { method: 'POST' });
+        await pollDownloads();
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    }
+
+    async function retryJob(jobId) {
+      try {
+        await api(`/api/downloads/${encodeURIComponent(jobId)}/retry`, { method: 'POST' });
+        await pollDownloads();
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    }
+
+    async function openPath(path, createIfMissing = false) {
+      if (!path) return;
+      try {
+        await api('/api/open-path', {
+          method: 'POST',
+          body: JSON.stringify({ path, create_if_missing: createIfMissing }),
+        });
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    }
+
+    function renderDownloads() {
+      const container = document.getElementById('downloads-container');
+      const summary = document.getElementById('downloads-summary');
+      const activeCount = state.jobs.filter(j => ['queued', 'downloading', 'tagging'].includes(j.status)).length;
+      const badge = document.getElementById('nav-jobs-count');
+      badge.textContent = String(activeCount || state.jobs.length);
+      badge.classList.toggle('active-jobs', activeCount > 0);
+
+      if (state.jobs.length === 0) {
+        summary.textContent = 'No downloads in this session yet.';
+        container.innerHTML = `<div class="empty-state"><h3>Download queue is empty</h3><p>Pick any ebook or audiobook in your Library to start downloading.</p></div>`;
+        return;
+      }
+
+      summary.textContent = `${activeCount} active • ${state.jobs.length} total in queue`;
+      container.innerHTML = state.jobs.map(j => {
+        const isActive = ['queued', 'downloading', 'tagging'].includes(j.status);
+        const fillClass = j.status === 'completed' ? 'done' : j.status === 'failed' ? 'failed' : (j.audiobook ? 'audio' : '');
+        let actionsHtml = '';
+        if (isActive) {
+          actionsHtml = `<button class="btn btn-sm btn-danger" onclick="cancelJob('${escapeHtml(j.id)}')">Cancel</button>`;
+        } else if (j.status === 'completed' && j.output_path) {
+          actionsHtml = `<button class="btn btn-sm btn-success" data-path="${escapeHtml(j.output_path)}" onclick="openPath(this.dataset.path)">📂 Open Folder</button>`;
+        } else if (j.status === 'failed' || j.status === 'cancelled') {
+          actionsHtml = `<button class="btn btn-sm btn-primary" onclick="retryJob('${escapeHtml(j.id)}')">↻ Retry</button>`;
+        }
+
+        return `
+          <div class="book-row">
+            <div style="font-size:22px;">${j.audiobook ? '🎧' : '📖'}</div>
+            <div class="book-info">
+              <div class="book-title">${escapeHtml(j.title)}</div>
+              <div class="book-meta">
+                <span>${escapeHtml(j.author || '')}</span>
+                <span class="tag ${j.audiobook ? 'tag-audio' : 'tag-ebook'}">${j.audiobook ? 'Audiobook' : 'EPUB'}</span>
+                <span class="tag ${j.status === 'completed' ? 'tag-done' : j.status === 'failed' ? 'tag-failed' : ''}">${escapeHtml(j.status)}</span>
+              </div>
+              <div class="inline-progress" style="max-width:none;">
+                <div class="progress-track">
+                  <div class="progress-fill ${fillClass}" style="width:${j.status === 'completed' ? 100 : Math.max(3, j.percent || 0)}%"></div>
+                </div>
+                <div class="progress-label">
+                  ${escapeHtml(j.error ? `Error: ${j.error}` : j.message)}
+                  ${isActive ? ` (${Math.round(j.percent || 0)}%)` : ''}
+                </div>
+              </div>
+            </div>
+            <div class="book-actions">${actionsHtml}</div>
+          </div>`;
+      }).join('');
+    }
+
+    let _prevCompletedIds = new Set();
+    async function pollDownloads() {
+      try {
+        const data = await api('/api/downloads');
+        state.jobs = data.jobs || [];
+        let newlyCompleted = false;
+        for (const j of state.jobs) {
+          if (j.status === 'completed' && !_prevCompletedIds.has(j.id)) {
+            _prevCompletedIds.add(j.id);
+            newlyCompleted = true;
+            const book = state.books.find(b => b.owner_key === j.user_key && b.revision_id === j.product_id);
+            if (book) {
+              book.downloaded = true;
+              book.output_path = j.output_path || book.output_path;
+            }
+          }
+        }
+        renderDownloads();
+        if (state.view === 'library' && (state.jobs.some(j => ['queued', 'downloading', 'tagging'].includes(j.status)) || newlyCompleted)) {
+          renderLibrary();
+        }
+      } catch (_) {}
+    }
+
+    // Activation flow
+    function resetActivationUI() {
+      if (state.activationTimer) {
+        clearInterval(state.activationTimer);
+        state.activationTimer = null;
+      }
+      state.activation = null;
+      document.getElementById('activation-start').style.display = 'block';
+      document.getElementById('activation-step').style.display = 'none';
+    }
+
+    document.getElementById('btn-start-activation').addEventListener('click', async () => {
+      const email = document.getElementById('new-account-email').value.trim();
+      const btn = document.getElementById('btn-start-activation');
+      btn.disabled = true;
+      btn.textContent = 'Starting...';
+      try {
+        const data = await api('/api/users/initiate', {
+          method: 'POST',
+          body: JSON.stringify({ email }),
+        });
+        state.activation = data;
+        document.getElementById('activation-code').textContent = data.activation_code;
+        document.getElementById('activation-start').style.display = 'none';
+        document.getElementById('activation-step').style.display = 'block';
+
+        state.activationTimer = setInterval(async () => {
+          if (!state.activation) return;
+          try {
+            const res = await api('/api/users/check-activation', {
+              method: 'POST',
+              body: JSON.stringify({ check_url: state.activation.check_url }),
+            });
+            if (res.success) {
+              resetActivationUI();
+              document.getElementById('new-account-email').value = '';
+              toast('Kobo account connected!', 'success');
+              await loadUsers();
+              switchView('library');
+              await loadBooks(true);
+            }
+          } catch (err) {
+            resetActivationUI();
+            toast(`Activation error: ${err.message}`, 'error');
+          }
+        }, 3000);
+      } catch (err) {
+        toast(err.message, 'error');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Start Activation';
+      }
+    });
+
+    document.getElementById('btn-open-activate-url').addEventListener('click', async () => {
+      const url = (state.activation && state.activation.activation_url) || 'https://www.kobo.com/activate';
+      try {
+        await api('/api/open-url', { method: 'POST', body: JSON.stringify({ url }) });
+      } catch (_) {
+        window.open(url, '_blank');
+      }
+    });
+
+    document.getElementById('btn-copy-code').addEventListener('click', async () => {
+      if (!state.activation) return;
+      try {
+        await navigator.clipboard.writeText(state.activation.activation_code);
+        toast('Activation code copied!', 'success');
+      } catch (_) {
+        toast('Select the code and press Ctrl+C to copy.', 'info');
+      }
+    });
+
+    document.getElementById('btn-cancel-activation').addEventListener('click', resetActivationUI);
+
+    // Navigation & toolbar bindings
+    document.querySelectorAll('.nav-btn').forEach(btn => {
+      btn.addEventListener('click', () => switchView(btn.dataset.view));
+    });
+
+    document.getElementById('btn-refresh-library').addEventListener('click', () => loadBooks(true));
+
+    document.getElementById('search-input').addEventListener('input', e => {
+      state.search = e.target.value;
+      renderLibrary();
+    });
+
+    document.getElementById('account-filter').addEventListener('change', e => {
+      state.accountFilter = e.target.value;
+      renderLibrary();
+    });
+
+    document.getElementById('sort-select').addEventListener('change', e => {
+      state.sortBy = e.target.value;
+      renderLibrary();
+    });
+
+    document.querySelectorAll('#type-pills .pill').forEach(pill => {
+      pill.addEventListener('click', () => {
+        document.querySelectorAll('#type-pills .pill').forEach(p => p.classList.remove('active'));
+        pill.classList.add('active');
+        state.filterType = pill.dataset.filter;
+        renderLibrary();
+      });
+    });
+
+    document.getElementById('select-all-visible').addEventListener('change', e => {
+      const filtered = getFilteredBooks().filter(b => !b.archived);
+      if (e.target.checked) {
+        filtered.forEach(b => state.selected.add(bookKey(b)));
+      } else {
+        filtered.forEach(b => state.selected.delete(bookKey(b)));
+      }
+      renderLibrary();
+    });
+
+    document.getElementById('btn-clear-selection').addEventListener('click', () => {
+      state.selected.clear();
+      document.getElementById('select-all-visible').checked = false;
+      renderLibrary();
+    });
+
+    document.getElementById('btn-download-selected').addEventListener('click', async () => {
+      const selectedBooks = state.books.filter(b => state.selected.has(bookKey(b)) && !b.archived);
+      state.selected.clear();
+      document.getElementById('select-all-visible').checked = false;
+      await enqueueItems(selectedBooks);
+      renderLibrary();
+    });
+
+    document.getElementById('btn-clear-finished').addEventListener('click', async () => {
+      await api('/api/downloads/clear', { method: 'POST' });
+      await pollDownloads();
+    });
+
+    document.getElementById('btn-open-output').addEventListener('click', () => {
+      if (state.settings && state.settings.output_dir) {
+        openPath(state.settings.output_dir, true);
+      }
+    });
+
+    document.getElementById('btn-open-config').addEventListener('click', () => {
+      if (state.configDir) openPath(state.configDir, true);
+    });
+
+    document.getElementById('btn-toggle-theme').addEventListener('click', () => {
+      document.body.classList.toggle('light');
+      localStorage.setItem('kobodl-theme', document.body.classList.contains('light') ? 'light' : 'dark');
+    });
+
+    document.querySelectorAll('[data-preset]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.getElementById('set-format-str').value = btn.dataset.preset;
+      });
+    });
+
+    document.getElementById('btn-browse-output').addEventListener('click', async () => {
+      if (window.pywebview && window.pywebview.api && window.pywebview.api.pick_folder) {
+        try {
+          const chosen = await window.pywebview.api.pick_folder(document.getElementById('set-output-dir').value);
+          if (chosen) document.getElementById('set-output-dir').value = chosen;
+        } catch (err) {
+          toast(`Could not open folder picker: ${err}`, 'error');
+        }
+      } else {
+        toast('Folder picker is available in the desktop app. Paste a path directly in browser mode.', 'info');
+      }
+    });
+
+    document.getElementById('btn-save-settings').addEventListener('click', async () => {
+      try {
+        const payload = {
+          output_dir: document.getElementById('set-output-dir').value.trim(),
+          format_str: document.getElementById('set-format-str').value.trim(),
+          concurrency: Number(document.getElementById('set-concurrency').value),
+          include_read: document.getElementById('set-include-read').checked,
+          tag_audiobooks: document.getElementById('set-tag-audiobooks').checked,
+          download_covers: document.getElementById('set-download-covers').checked,
+          include_previews: document.getElementById('set-include-previews').checked,
+          debug: document.getElementById('set-debug').checked,
+        };
+        const data = await api('/api/settings', {
+          method: 'PUT',
+          body: JSON.stringify(payload),
+        });
+        state.settings = data.preferences;
+        document.getElementById('format-preview').innerHTML =
+          `<div><strong>Ebook:</strong> ${escapeHtml(data.preview_ebook)}</div>` +
+          `<div style="margin-top:4px;"><strong>Audiobook folder:</strong> ${escapeHtml(data.preview_audiobook)}</div>`;
+        toast('Settings saved!', 'success');
+      } catch (err) {
+        toast(err.message, 'error');
+      }
+    });
+
+    // Boot
+    (async function init() {
+      try {
+        await loadSettings();
+        await loadUsers();
+        if (state.users.length === 0) {
+          switchView('accounts');
+        } else {
+          await loadBooks(false);
+        }
+        await pollDownloads();
+        setInterval(pollDownloads, 1000);
+      } catch (err) {
+        toast(`Startup error: ${err.message}`, 'error');
+      }
+    })();
+  </script>
+</body>
+</html>

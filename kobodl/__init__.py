@@ -29,10 +29,10 @@ from kobodl.settings import Settings
 @click.pass_context
 def cli(ctx, fmt, config, debug):
     Globals.Settings = Settings(config)
-    Globals.Debug = debug
+    Globals.Debug = debug or Globals.Settings.Preferences.debug
     ctx.obj = {
         'fmt': fmt,
-        'debug': debug,
+        'debug': Globals.Debug,
     }
     debug_data(sys.argv)
 
@@ -53,6 +53,14 @@ def serve(host, port, debug, output_dir):
     app.run(host, port, debug)
 
 
+@click.command(name='gui', short_help='launch the desktop GUI')
+def gui():
+    from kobodl.gui_main import launch_gui
+
+    launch_gui()
+
+
 cli.add_command(serve)
+cli.add_command(gui)
 
 from kobodl.commands import book, user  # isort:skip  # noqa: F401

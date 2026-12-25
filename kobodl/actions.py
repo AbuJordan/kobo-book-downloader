@@ -2,7 +2,8 @@ import json
 import os
 import platform
 import re
-from typing import Dict, List, Optional, TextIO, Tuple, Union
+import threading
+from typing import Callable, Dict, List, Optional, TextIO, Tuple, Union
 
 import click
 from mutagen.id3 import APIC, ID3, TALB, TIT2, TPE1, TRCK, ID3NoHeaderError
@@ -15,9 +16,11 @@ SUPPORTED_BOOK_TYPES = [
     BookType.AUDIOBOOK,
 ]
 
+AUDIOBOOK_COMPLETE_MARKER = ".kobodl_complete"
+
 
 def __GetBookAuthor(book: dict) -> str:
-    contributors = book.get('ContributorRoles')
+    contributors = book.get('ContributorRoles') or []
 
     authors = []
     for contributor in contributors:
@@ -63,8 +66,39 @@ def __MakeFileNameForBook(bookMetadata: dict, formatStr: str) -> str:
     )
 
 
+def MakeOutputPathForBook(
+    bookMetadata: dict,
+    isAudiobook: bool,
+    outputPath: str,
+    formatStr: str = r'{Author} - {Title} {ShortRevisionId}',
+) -> str:
+    fileName = __MakeFileNameForBook(bookMetadata, formatStr)
+    if not isAudiobook:
+        fileName += '.epub'
+    return os.path.join(os.path.abspath(outputPath), fileName)
+
+
+def IsBookDownloaded(outputFilePath: str, isAudiobook: bool) -> bool:
+    if not isAudiobook:
+        return os.path.isfile(outputFilePath) and os.path.getsize(outputFilePath) > 0
+    if not os.path.isdir(outputFilePath):
+        return False
+    marker = os.path.join(outputFilePath, AUDIOBOOK_COMPLETE_MARKER)
+    if os.path.isfile(marker):
+        return True
+    # Legacy folders downloaded before the marker existed: treat as complete if non-empty audio files exist and no .downloading files remain
+    try:
+        entries = os.listdir(outputFilePath)
+    except OSError:
+        return False
+    has_audio = any(e.lower().endswith(('.mp3', '.m4a', '.m4b')) for e in entries)
+    has_incomplete = any(e.endswith('.downloading') for e in entries)
+    return has_audio and not has_incomplete
+
+
 # Placeholder titles seen in the wild: "Track 3" and "<book id> - C003".
 __GENERIC_TITLE = re.compile(r'^Track \d+$|\bC\d+$')
+__LEADING_PART_NUM = re.compile(r'^(\d+)')
 
 
 def __TagAudiobook(
@@ -95,13 +129,18 @@ def __TagAudiobookFile(
         tags = ID3(path)
     except ID3NoHeaderError:
         tags = ID3()
-    # filenames are `<spine Id + 1, zero-padded>.mp3`
+
+    # filenames start with `<spine Id + 1, zero-padded>` (either `01.mp3` or already renamed `01 - Title.mp3`)
+    match = __LEADING_PART_NUM.match(name)
+    part_prefix = match.group(1) if match else os.path.splitext(name)[0]
+    spine_index = int(part_prefix) - 1 if match else i - 1
+
     # title sources, best first: Kobo's Navigation list, then a title embedded in the MP3
     embedded = str(tags['TIT2']) if 'TIT2' in tags else ''
     title = next(
         (
             t
-            for t in (titles.get(int(os.path.splitext(name)[0]) - 1, ''), embedded)
+            for t in (titles.get(spine_index, ''), embedded)
             if t and not __GENERIC_TITLE.search(t)
         ),
         '',
@@ -115,12 +154,15 @@ def __TagAudiobookFile(
         tags.setall('APIC', [APIC(encoding=3, mime='image/jpeg', type=3, desc='Cover', data=cover)])
     tags.save(path)
 
-    title = __SanitizeString(title)
-    if title:
-        os.rename(path, os.path.join(dirPath, f'{os.path.splitext(name)[0]} - {title}.mp3'))
+    sanitized_title = __SanitizeString(title)
+    if sanitized_title:
+        target_name = f'{part_prefix} - {sanitized_title}.mp3'
+        target_path = os.path.join(dirPath, target_name)
+        if os.path.abspath(path) != os.path.abspath(target_path):
+            os.replace(path, target_path)
 
 
-def __GetBookMetadata(entitlement: dict) -> Tuple[dict, BookType]:
+def __GetBookMetadata(entitlement: dict) -> Tuple[Optional[dict], Optional[BookType]]:
     keys = entitlement.keys()
     if 'BookMetadata' in keys:
         return entitlement['BookMetadata'], BookType.EBOOK
@@ -163,13 +205,8 @@ def __GetDateAdded(newEntitlement: dict) -> str:
     return entitlement.get('Created') or ''
 
 
-def __GetBookList(kobo: Kobo, listAll: bool, exportFile: Union[TextIO, None]) -> list:
-    bookList = kobo.GetMyBookList()
+def __ParseBookList(bookList: list, listAll: bool) -> list:
     rows = []
-
-    if exportFile:
-        exportFile.write(json.dumps(bookList, indent=2))
-
     for entitlement in bookList:
         newEntitlement = entitlement.get('NewEntitlement')
         if newEntitlement is None:
@@ -195,6 +232,7 @@ def __GetBookList(kobo: Kobo, listAll: bool, exportFile: Union[TextIO, None]) ->
             continue
 
         elif book_type in SUPPORTED_BOOK_TYPES:
+            cover_id = bookMetadata.get('CoverImageId') or bookMetadata.get('ImageId')
             book = [
                 bookMetadata['RevisionId'],
                 bookMetadata['Title'],
@@ -202,11 +240,47 @@ def __GetBookList(kobo: Kobo, listAll: bool, exportFile: Union[TextIO, None]) ->
                 __IsBookArchived(newEntitlement),
                 book_type == BookType.AUDIOBOOK,
                 __GetDateAdded(newEntitlement),
+                cover_id,
+                bookMetadata,
             ]
             rows.append(book)
 
     rows = sorted(rows, key=lambda columns: columns[1].lower())
     return rows
+
+
+def __GetBookList(kobo: Kobo, listAll: bool, exportFile: Union[TextIO, None]) -> list:
+    bookList = kobo.GetMyBookList()
+
+    if exportFile:
+        exportFile.write(json.dumps(bookList, indent=2))
+
+    return __ParseBookList(bookList, listAll)
+
+
+def FetchUserLibrary(user: User, listAll: bool = True) -> Tuple[List[Book], list, dict]:
+    """Fetch a user's books along with the raw library_sync response and metadata lookup."""
+    kobo = Kobo(user)
+    kobo.LoadInitializationSettings()
+    raw_list = kobo.GetMyBookList()
+    rows = __ParseBookList(raw_list, listAll)
+    books: List[Book] = []
+    metadata_by_id: dict = {}
+    for columns in rows:
+        books.append(
+            Book(
+                RevisionId=columns[0],
+                Title=columns[1],
+                Author=columns[2],
+                Archived=columns[3],
+                Audiobook=columns[4],
+                Owner=user,
+                DateAdded=columns[5],
+                CoverImageId=columns[6],
+            )
+        )
+        metadata_by_id[columns[0]] = columns[7]
+    return books, raw_list, metadata_by_id
 
 
 def ListBooks(users: List[User], listAll: bool, exportFile: Union[TextIO, None]) -> List[Book]:
@@ -224,11 +298,10 @@ def ListBooks(users: List[User], listAll: bool, exportFile: Union[TextIO, None])
                 Audiobook=columns[4],
                 Owner=user,
                 DateAdded=columns[5],
+                CoverImageId=columns[6],
             )
 
 
-# Wishlist item response example
-# {'DateAdded': '2020-05-12T00:51:32.8860172Z', 'CrossRevisionId': '4dc63ad1-0b4d-3e52-a8bb-704e632963e8', 'IsPurchaseable': True, 'IsSupportedOnCurrentPlatform': True, 'ProductMetadata': {'Book': {'Contributors': 'Mohsin Hamid', 'WorkId': '75952d21-3893-40a6-a6a2-088ae9337c8a', 'Subtitle': 'A Novel', 'IsFree': False, 'ISBN': '9780735212183', 'PublicationDate': '2017-03-07T00:00:00.0000000Z', 'ExternalIds': ['od_2814358'], 'ContributorRoles': [{'Name': 'Mohsin Hamid', 'Role': 'Author'}], 'IsInternetArchive': False, 'IsRecommendation': False, 'CrossRevisionId': '4dc63ad1-0b4d-3e52-a8bb-704e632963e8', 'Title': 'Exit West', 'Description': '<p>**One of <em>The New York Times</em>’s 100 Best Books of the 21st Century</p><p>FINALIST FOR THE BOOKER PRIZE & WINNER OF THE <em>L.A. TIMES</em> BOOK PRIZE FOR FICTION and THE ASPEN WORDS LITERARY PRIZE**</p><p><strong>“It was as if Hamid knew what was going to happen to America and the world, and gave us a road map to our future… At once terrifying and … oddly hopeful.” —Ayelet Waldman, <em>The New York Times Book Review</em></strong></p><p><strong>“Moving, audacious, and indelibly hu...', 'Language': 'en', 'Locale': {'LanguageCode': 'eng', 'ScriptCode': '', 'CountryCode': ''}, 'ImageId': '573021a8-715d-465a-890f-b24207ab06c1', 'PublisherName': 'Penguin Publishing Group', 'Rating': 4.047826, 'TotalRating': 230, 'RatingHistogram': {'1': 5, '2': 10, '3': 41, '4': 87, '5': 0}, 'Slug': 'exit-west', 'IsContentSharingEnabled': True, 'RedirectPreviewUrls': [{'DrmType': 'None', 'Format': 'EPUB3_SAMPLE', 'Url': 'https://storedownloads.kobo.com/download?downloadToken=eyJ0eXAiOjIsInZlciI6bnVsbCwicHR5cCI6IlByZXZpZXdEb3dubG9hZFRva2VuIn0.cWoOja1aXK_bQjhEf72K0w.iEKSnYBwnUrYuNfhuMBUHMoAzbeXVrLetDoYjZ-9X9iWeePtNPb3J8Qwr4677v-BaUC6jb9RuBIVqb5eEb-fvB7ATEVKYUw-eRUVK0PzRtW323wKWN_VVRbyhzhnXmPcwZytK6V3MwI4DRkY7nD6IOdVZaZxfbkutyykmBY2fOYTGMke0UioXu4tYrTM65G6N2cw15UTDg8-7i0_WRlrNRAOCf8R4cRmvblfySKmZWT7V2grysKnMNPginyNX2YSkgCRfLVZgSwxOrtqiBi8ukUNjFJj4OSU6RvOwSPvu_R37cDnEW8Vft6tilrgc10nhXRKgUllGP8kN9DJXX6UbvhOKlrKCKzHJnkn4G272PQLFymSPSS_2frfbszEq_DuPiB-vNZgsgfP0B9ylHMx_oN497GSYfp8Kg9fiv8A9KZBz3DAU6r6Lgji5U5U0Dr0y4WBQ8hz2dVzKDTffwKkXDJFpbmd495Bb57BUf0JtsWt19n0aRALYJcjEQ3zKREpgKqLcHX4SpmBqrv1PkPr8tNwi-CINd1JXyll9SwSjmhfmHVcq7Lykgz4WCQ1oGwjGup3nEzHwpFwPq3RITFCZkUy41mc0QqZZ83PpWA3dqSNK-nsp5uZ84gw024C0CuUUq0GmefN3YD73fxBT2ASrA', 'Platform': 'Generic', 'Size': 742692}], 'HasPreview': True, 'Price': {'Currency': 'USD', 'Price': 13.99}, 'PromoCodeAllowed': False, 'EligibleForKoboLoveDiscount': False, 'IsPreOrder': False, 'RelatedGroupId': '180cc678-2429-c8da-0000-000000000000', 'AgeVerificationRequired': False, 'AccessibilityDetails': {'IsFixedLayout': False, 'IsTextToSpeechAllowed': False}, 'Id': 'ba03ec06-e024-46bb-b7fb-56b20c04f598'}}}
 def GetWishList(users: List[User]) -> List[Book]:
     for user in users:
         kobo = Kobo(user)
@@ -265,7 +338,10 @@ def CheckActivation(user: User, check_url: str) -> bool:
     """Check if activation is complete and setup user if so"""
     kobo = Kobo(user)
     try:
-        email, user_id, user_key = kobo._Kobo__CheckActivation(check_url)
+        result = kobo._Kobo__CheckActivation(check_url)
+        if not result:
+            return False
+        email, user_id, user_key = result
         user.Email = email or user.Email  # keep the typed email if Kobo returns none
         user.UserId = user_id
         kobo.AuthenticateDevice(user_key)
@@ -281,6 +357,11 @@ def GetBookOrBooks(
     formatStr: str = r'{Author} - {Title} {ShortRevisionId}',
     productId: str = '',
     includePreviews: bool = True,
+    progress_cb: Optional[Callable[[dict], None]] = None,
+    cancel_event: Optional[threading.Event] = None,
+    tagAudiobooks: bool = True,
+    downloadCovers: bool = True,
+    bookList: Optional[list] = None,
 ) -> Union[None, str]:
     """
     download 1 or all books to file
@@ -290,11 +371,10 @@ def GetBookOrBooks(
     kobo = Kobo(user)
     kobo.LoadInitializationSettings()
 
-    # Must call GetBookList every time, even if you're only getting 1 book,
-    # because it invokes a library sync endpoint.
-    # This is the only known endpoint that returns
-    # download URLs along with book metadata.
-    bookList = kobo.GetMyBookList()
+    # Must call GetBookList if no cached list was provided, because it invokes the
+    # library sync endpoint that returns download URLs along with book metadata.
+    if bookList is None:
+        bookList = kobo.GetMyBookList()
 
     for entitlement in bookList:
         newEntitlement = entitlement.get('NewEntitlement')
@@ -316,14 +396,10 @@ def GetBookOrBooks(
             click.echo('Skipping subscribtion entity')
             continue
 
-        fileName = __MakeFileNameForBook(bookMetadata, formatStr)
-        if book_type == BookType.EBOOK:
-            # Audiobooks go in sub-directories
-            # but epub files go directly in outputPath
-            fileName += '.epub'
-        outputFilePath = os.path.join(outputPath, fileName)
+        is_audiobook = book_type == BookType.AUDIOBOOK
+        outputFilePath = MakeOutputPathForBook(bookMetadata, is_audiobook, outputPath, formatStr)
 
-        if not productId and os.path.exists(outputFilePath):
+        if not productId and IsBookDownloaded(outputFilePath, is_audiobook):
             # when downloading ALL books, skip books we've downloaded before
             click.echo(f'Skipping already downloaded book {outputFilePath}')
             continue
@@ -336,22 +412,60 @@ def GetBookOrBooks(
 
         # Skip archived books.
         if __IsBookArchived(newEntitlement):
-            click.echo(f'Skipping archived book {fileName}')
+            if productId:
+                raise RuntimeError(
+                    'This book is archived on Kobo. Unarchive it on kobo.com/library before downloading.'
+                )
+            click.echo(f'Skipping archived book {os.path.basename(outputFilePath)}')
             continue
 
         try:
             click.echo(f'Downloading {currentProductId} to {outputFilePath}', err=True)
             os.makedirs(os.path.dirname(outputFilePath), exist_ok=True)
-            titles = kobo.Download(bookMetadata, book_type == BookType.AUDIOBOOK, outputFilePath)
-            if book_type == BookType.AUDIOBOOK:
-                cover = kobo.DownloadCover(bookMetadata)
-                if cover:
-                    try:
-                        with open(os.path.join(outputFilePath, 'cover.jpg'), 'wb') as f:
-                            f.write(cover)
-                    except OSError as e:
-                        click.echo(f'Warning: could not save cover: {e}', err=True)
-                __TagAudiobook(outputFilePath, bookMetadata, cover, titles or {})
+            titles = kobo.Download(
+                bookMetadata,
+                is_audiobook,
+                outputFilePath,
+                progress_cb=progress_cb,
+                cancel_event=cancel_event,
+            )
+            if is_audiobook:
+                cover = None
+                if downloadCovers:
+                    if progress_cb:
+                        progress_cb(
+                            {
+                                "stage": "tagging",
+                                "percent": 96.0,
+                                "message": "Downloading cover art...",
+                            }
+                        )
+                    cover = kobo.DownloadCover(bookMetadata)
+                    if cover:
+                        try:
+                            with open(os.path.join(outputFilePath, 'cover.jpg'), 'wb') as f:
+                                f.write(cover)
+                        except OSError as e:
+                            click.echo(f'Warning: could not save cover: {e}', err=True)
+                if tagAudiobooks:
+                    if progress_cb:
+                        progress_cb(
+                            {
+                                "stage": "tagging",
+                                "percent": 98.0,
+                                "message": "Writing ID3 chapter tags...",
+                            }
+                        )
+                    __TagAudiobook(outputFilePath, bookMetadata, cover, titles or {})
+                try:
+                    with open(
+                        os.path.join(outputFilePath, AUDIOBOOK_COMPLETE_MARKER),
+                        'w',
+                        encoding='utf-8',
+                    ) as marker_file:
+                        marker_file.write(currentProductId)
+                except OSError:
+                    pass
         except Exception as e:
             if productId:
                 raise e
@@ -366,7 +480,9 @@ def GetBookOrBooks(
             )
 
         if productId:
-            # TODO: support audiobook downloads from web
             return outputFilePath
+
+    if productId:
+        raise RuntimeError(f'Book {productId} was not found in your Kobo library.')
 
     return None

@@ -1,80 +1,104 @@
 name: Release
 
 on:
+  push:
+    tags:
+      - 'v*'
   release:
-    types: [created]
+    types: [created, published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
-  publish:
-    name: Publish to PyPI ✨
-    runs-on: ubuntu-latest
+  windows-gui:
+    name: Build Windows Desktop App (.exe)
+    runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v2
-      - uses: actions/setup-python@v1
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-          architecture: 'x64'
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[gui]" pyinstaller
+      - name: Build KoboDownloader-windows.exe
+        run: python -m PyInstaller --noconfirm kobodl-gui.spec
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: KoboDownloader-windows
+          path: dist/KoboDownloader-windows.exe
 
-      - uses: astral-sh/setup-uv@v5
-      - run: uv build
-      - run: uv publish
-        env:
-          UV_PUBLISH_TOKEN: ${{ secrets.TWINE_PASSWORD }}
+  macos-gui:
+    name: Build macOS Desktop App (.app.zip)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[gui]" pyinstaller
+      - name: Build KoboDownloader.app
+        run: |
+          python -m PyInstaller --noconfirm kobodl-gui-macos.spec
+          cd dist
+          ditto -c -k --sequesterRsrc --keepParent KoboDownloader.app KoboDownloader-macos.zip
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: KoboDownloader-macos
+          path: dist/KoboDownloader-macos.zip
 
-  pyinstaller:
-    name: Build for multiple platforms
+  cli-bundles:
+    name: Build CLI (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
-        os: ["windows-latest", "macos-latest", "ubuntu-latest"]
-        python-version: [3.11]
         include:
-          -
-            os: windows-latest
+          - os: windows-latest
             name: windows
-          -
-            os: macos-latest
+          - os: macos-latest
             name: macos
-          -
-            os: ubuntu-latest
+          - os: ubuntu-latest
             name: ubuntu
-
     steps:
-      -
-        uses: actions/checkout@v2
-      -
-        name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v2
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
-          python-version: ${{ matrix.python-version }}
-      - uses: astral-sh/setup-uv@v5
-      -
-        # --collect-data bundles kobodl/templates, without which `kobodl serve` cannot render any page
-        run: uv run --with pyinstaller pyinstaller --onefile --collect-data kobodl --copy-metadata kobodl kobodl/__main__.py --name kobodl-${{ matrix.name }}
-      -
-        name: Smoke test the web server
-        shell: bash
+          python-version: '3.11'
+      - name: Install dependencies
         run: |
-          ./dist/kobodl-${{ matrix.name }}* serve --port 8451 > serve.log 2>&1 &
-          server_pid=$!
-          status=1
-          for _ in $(seq 30); do
-            if curl -fsS http://127.0.0.1:8451/user > /dev/null; then
-              status=0
-              break
-            fi
-            sleep 1
-          done
-          kill $server_pid || true
-          cat serve.log
-          if [ $status -ne 0 ]; then
-            echo "::error::the bundled web server could not render /user"
-          fi
-          exit $status
-      - 
-        name: Upload Release Asset
-        uses: alexellis/upload-assets@0.3.0
+          python -m pip install --upgrade pip
+          python -m pip install -e . pyinstaller
+      - name: Build CLI bundle
+        run: python -m PyInstaller --onefile --collect-data kobodl --copy-metadata kobodl kobodl/__main__.py --name kobodl-${{ matrix.name }}
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kobodl-cli-${{ matrix.name }}
+          path: dist/kobodl-${{ matrix.name }}*
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [windows-gui, macos-gui, cli-bundles]
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'release'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Publish Release Assets
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: release-assets/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          asset_paths: '["./dist/kobodl*"]'

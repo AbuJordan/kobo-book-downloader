@@ -7,11 +7,12 @@ import re
 import secrets
 import string
 import sys
+import threading
 import time
 import urllib
 from enum import Enum
 from shutil import copyfile
-from typing import Dict, Optional, Tuple, Union
+from typing import Callable, Dict, Optional, Tuple, Union
 
 import click
 import requests
@@ -34,6 +35,7 @@ class Book:
     Owner: User
     Price: Optional[str] = None
     DateAdded: Optional[str] = None
+    CoverImageId: Optional[str] = None
 
 
 class BookType(Enum):
@@ -47,6 +49,10 @@ class NotAuthenticatedException(Exception):
 
 
 class KoboException(Exception):
+    pass
+
+
+class DownloadCancelledException(Exception):
     pass
 
 
@@ -83,7 +89,7 @@ class Kobo:
 
         try:
             jsonResponse = response.json()
-        except:
+        except Exception:
             debug_data(f"Activation check response: {response.text}")
             raise KoboException(
                 "Error checking the activation status. The response format was unexpected."
@@ -251,7 +257,7 @@ class Kobo:
         return contentKeys
 
     @staticmethod
-    def __getContentUrls(bookMetadata: dict) -> str:
+    def __getContentUrls(bookMetadata: dict):
         keys = bookMetadata.keys()
         jsonContentUrls = None
         if 'ContentUrls' in keys:
@@ -262,7 +268,7 @@ class Kobo:
 
     def __GetDownloadInfo(
         self, bookMetadata: dict, isAudiobook: bool, displayProfile: str = None
-    ) -> Tuple[str, bool]:
+    ) -> Tuple[str, list]:
         displayProfile = displayProfile or Kobo.DisplayProfile
         productId = Kobo.GetProductId(bookMetadata)
 
@@ -319,7 +325,19 @@ class Kobo:
             message += f'\nDRMType: \'{drmType}\', UrlFormat: \'{urlFormat}\''
         raise KoboException(message)
 
-    def __DownloadToFile(self, url, outputPath: str) -> None:
+    @staticmethod
+    def __CheckCancelled(cancel_event: Optional[threading.Event]) -> None:
+        if cancel_event is not None and cancel_event.is_set():
+            raise DownloadCancelledException("Download cancelled by user.")
+
+    def __DownloadToFile(
+        self,
+        url: str,
+        outputPath: str,
+        progress_cb: Optional[Callable[[dict], None]] = None,
+        cancel_event: Optional[threading.Event] = None,
+    ) -> None:
+        self.__CheckCancelled(cancel_event)
         headers = {}
         # Kobo serves content via storedownloads.kobo.com URLs that redirect to
         # requester-pays S3 presigned URLs (which sign host;x-amz-request-payer).
@@ -329,12 +347,54 @@ class Kobo:
             headers.update(self.__GetHeaderWithAccessToken())
         response = self.Session.get(url, headers=headers, stream=True)
         response.raise_for_status()
+
+        total_bytes = int(response.headers.get("Content-Length") or 0)
+        downloaded = 0
         with open(outputPath, "wb") as f:
             for chunk in response.iter_content(chunk_size=1024 * 256):
+                self.__CheckCancelled(cancel_event)
+                if not chunk:
+                    continue
                 f.write(chunk)
+                downloaded += len(chunk)
+                if progress_cb:
+                    percent = (downloaded / total_bytes * 100.0) if total_bytes > 0 else None
+                    progress_cb(
+                        {
+                            "stage": "downloading",
+                            "bytes_downloaded": downloaded,
+                            "bytes_total": total_bytes,
+                            "percent": round(percent, 1) if percent is not None else None,
+                        }
+                    )
 
-    def __DownloadAudiobook(self, url, outputPath: str) -> Dict[int, str]:
+    @staticmethod
+    def __PartAlreadyExists(outputPath: str, fileNum: str, ext: str) -> bool:
+        """Check whether an audiobook spine part (raw or chapter-renamed) is already on disk."""
+        raw_path = os.path.join(outputPath, f"{fileNum}.{ext}")
+        if os.path.isfile(raw_path) and os.path.getsize(raw_path) > 0:
+            return True
+        prefix = f"{fileNum} - "
+        suffix = f".{ext.lower()}"
+        try:
+            for entry in os.listdir(outputPath):
+                if entry.startswith(prefix) and entry.lower().endswith(suffix):
+                    full = os.path.join(outputPath, entry)
+                    if os.path.isfile(full) and os.path.getsize(full) > 0:
+                        return True
+        except OSError:
+            pass
+        return False
+
+    def __DownloadAudiobook(
+        self,
+        url: str,
+        outputPath: str,
+        progress_cb: Optional[Callable[[dict], None]] = None,
+        cancel_event: Optional[threading.Event] = None,
+    ) -> Dict[int, str]:
         """returns {spine Id: chapter title} from the Navigation list"""
+        self.__CheckCancelled(cancel_event)
         headers = {}
         # See __DownloadToFile: send x-amz-request-payer unconditionally so it
         # survives the storedownloads.kobo.com -> S3 redirect.
@@ -344,48 +404,138 @@ class Kobo:
         response = self.Session.get(url, headers=headers)
 
         response.raise_for_status()
-        if not os.path.isdir(outputPath):
-            os.mkdir(outputPath)
+        os.makedirs(outputPath, exist_ok=True)
         data = response.json()
-
-        width = len(str(len(data['Spine'])))  # zero-pad so files sort correctly
-        with click.progressbar(data['Spine'], label='Downloading parts', file=sys.stderr) as spine:
-            for item in spine:
-                fileNum = str(int(item['Id']) + 1).zfill(width)
-                fileUrl = item['Url']
-                fileHeaders = {}
-                # Spine entries are storedownloads.kobo.com URLs that redirect to
-                # requester-pays S3; send the header unconditionally so it survives.
-                fileHeaders["x-amz-request-payer"] = "requester"
-                if 'kobo.com' in fileUrl and 'amazonaws.com' not in fileUrl:
-                    fileHeaders.update(self.__GetHeaderWithAccessToken())
-                response = self.Session.get(fileUrl, headers=fileHeaders, stream=True)
-                filePath = os.path.join(outputPath, fileNum + '.' + item['FileExtension'])
-                with open(filePath, "wb") as f:
-                    for chunk in response.iter_content(chunk_size=1024 * 256):
-                        f.write(chunk)
 
         titles: Dict[int, str] = {}
         for nav in data.get('Navigation', []):
             # ponytail: one title per part; nav entries with Offset > 0 (several chapters in one part) are ignored
             titles.setdefault(int(nav['PartId']), nav['Title'])
+
+        spine_items = data.get('Spine') or []
+        total_parts = len(spine_items)
+        width = len(str(max(total_parts, 1)))  # zero-pad so files sort correctly
+
+        def _download_part(index: int, item: dict) -> None:
+            self.__CheckCancelled(cancel_event)
+            part_id = int(item['Id'])
+            fileNum = str(part_id + 1).zfill(width)
+            ext = item['FileExtension']
+            part_title = titles.get(part_id, "")
+
+            if self.__PartAlreadyExists(outputPath, fileNum, ext):
+                if progress_cb:
+                    progress_cb(
+                        {
+                            "stage": "downloading",
+                            "part": index,
+                            "total_parts": total_parts,
+                            "part_title": part_title,
+                            "percent": round((index / total_parts) * 100.0, 1)
+                            if total_parts
+                            else 100.0,
+                            "message": f"Part {index}/{total_parts} (already downloaded)",
+                        }
+                    )
+                return
+
+            fileUrl = item['Url']
+            fileHeaders = {}
+            # Spine entries are storedownloads.kobo.com URLs that redirect to
+            # requester-pays S3; send the header unconditionally so it survives.
+            fileHeaders["x-amz-request-payer"] = "requester"
+            if 'kobo.com' in fileUrl and 'amazonaws.com' not in fileUrl:
+                fileHeaders.update(self.__GetHeaderWithAccessToken())
+
+            part_response = self.Session.get(fileUrl, headers=fileHeaders, stream=True)
+            part_response.raise_for_status()
+
+            filePath = os.path.join(outputPath, f"{fileNum}.{ext}")
+            tmpPath = filePath + ".downloading"
+            part_total = int(part_response.headers.get("Content-Length") or 0)
+            part_downloaded = 0
+
+            try:
+                with open(tmpPath, "wb") as f:
+                    for chunk in part_response.iter_content(chunk_size=1024 * 256):
+                        self.__CheckCancelled(cancel_event)
+                        if not chunk:
+                            continue
+                        f.write(chunk)
+                        part_downloaded += len(chunk)
+                        if progress_cb and total_parts:
+                            part_frac = (
+                                min(part_downloaded / part_total, 1.0)
+                                if part_total > 0
+                                else 0.5
+                            )
+                            overall = ((index - 1) + part_frac) / total_parts * 100.0
+                            progress_cb(
+                                {
+                                    "stage": "downloading",
+                                    "part": index,
+                                    "total_parts": total_parts,
+                                    "part_title": part_title,
+                                    "bytes_downloaded": part_downloaded,
+                                    "bytes_total": part_total,
+                                    "percent": round(overall, 1),
+                                    "message": f"Part {index}/{total_parts}"
+                                    + (f" — {part_title}" if part_title else ""),
+                                }
+                            )
+                os.replace(tmpPath, filePath)
+            except Exception:
+                if os.path.isfile(tmpPath):
+                    try:
+                        os.remove(tmpPath)
+                    except OSError:
+                        pass
+                raise
+
+            if progress_cb and total_parts:
+                progress_cb(
+                    {
+                        "stage": "downloading",
+                        "part": index,
+                        "total_parts": total_parts,
+                        "part_title": part_title,
+                        "percent": round((index / total_parts) * 100.0, 1),
+                        "message": f"Part {index}/{total_parts}"
+                        + (f" — {part_title}" if part_title else ""),
+                    }
+                )
+
+        if progress_cb is None:
+            with click.progressbar(spine_items, label='Downloading parts', file=sys.stderr) as spine:
+                for idx, item in enumerate(spine, 1):
+                    _download_part(idx, item)
+        else:
+            for idx, item in enumerate(spine_items, 1):
+                _download_part(idx, item)
+
         return titles
 
-    def DownloadCover(self, bookMetadata: dict) -> Optional[bytes]:
-        """best-effort cover image fetch; returns None on any failure"""
-        imageId = bookMetadata.get('CoverImageId') or bookMetadata.get('ImageId')
+    def DownloadCoverByImageId(self, imageId: str, width: int = 1200, height: int = 1200) -> Optional[bytes]:
+        """best-effort cover image fetch by image ID; returns None on any failure"""
         template = self.InitializationSettings.get('image_url_template')
         if not imageId or not template:
             return None
         url = template.format(
-            ImageId=imageId, Width=1200, Height=1200, Quality=85, IsGreyscale="false"
+            ImageId=imageId, Width=width, Height=height, Quality=85, IsGreyscale="false"
         )
         try:
-            response = self.Session.get(url)
+            response = self.Session.get(url, timeout=15)
             response.raise_for_status()
             return response.content
         except requests.RequestException:
             return None
+
+    def DownloadCover(self, bookMetadata: dict) -> Optional[bytes]:
+        """best-effort cover image fetch; returns None on any failure"""
+        imageId = bookMetadata.get('CoverImageId') or bookMetadata.get('ImageId')
+        if not imageId:
+            return None
+        return self.DownloadCoverByImageId(imageId)
 
     @staticmethod
     def __GenerateRandomHexDigitString(length: int) -> str:
@@ -444,9 +594,15 @@ class Kobo:
     # Downloading archived books is not possible, the "content_access_book" API endpoint returns with empty ContentKeys
     # and ContentUrls for them.
     def Download(
-        self, bookMetadata: dict, isAudiobook: bool, outputPath: str
+        self,
+        bookMetadata: dict,
+        isAudiobook: bool,
+        outputPath: str,
+        progress_cb: Optional[Callable[[dict], None]] = None,
+        cancel_event: Optional[threading.Event] = None,
     ) -> Optional[Dict[int, str]]:
         """returns chapter titles by spine Id for audiobooks, otherwise None"""
+        self.__CheckCancelled(cancel_event)
         downloadUrl, hasDrm = self.__GetDownloadInfo(bookMetadata, isAudiobook)
         revisionId = Kobo.GetProductId(bookMetadata)
         temporaryOutputPath = outputPath + ".downloading"
@@ -454,11 +610,23 @@ class Kobo:
 
         try:
             if isAudiobook:
-                titles = self.__DownloadAudiobook(downloadUrl, outputPath)
+                titles = self.__DownloadAudiobook(
+                    downloadUrl,
+                    outputPath,
+                    progress_cb=progress_cb,
+                    cancel_event=cancel_event,
+                )
             else:
-                self.__DownloadToFile(downloadUrl, temporaryOutputPath)
+                self.__DownloadToFile(
+                    downloadUrl,
+                    temporaryOutputPath,
+                    progress_cb=progress_cb,
+                    cancel_event=cancel_event,
+                )
 
             if hasDrm:
+                if progress_cb:
+                    progress_cb({"stage": "decrypting", "percent": 95.0, "message": "Removing DRM..."})
                 if hasDrm[0] == 'AdobeDrm':
                     print(
                         "WARNING: Unable to parse the Adobe Digital Editions DRM. Saving it as an encrypted 'ade' file.",
@@ -473,13 +641,19 @@ class Kobo:
                 os.remove(temporaryOutputPath)
             else:
                 if not isAudiobook:
-                    os.rename(temporaryOutputPath, outputPath)
+                    os.replace(temporaryOutputPath, outputPath)
             return titles
-        except:
+        except Exception:
             if os.path.isfile(temporaryOutputPath):
-                os.remove(temporaryOutputPath)
-            if os.path.isfile(outputPath):
-                os.remove(outputPath)
+                try:
+                    os.remove(temporaryOutputPath)
+                except OSError:
+                    pass
+            if not isAudiobook and os.path.isfile(outputPath):
+                try:
+                    os.remove(outputPath)
+                except OSError:
+                    pass
 
             raise
 
